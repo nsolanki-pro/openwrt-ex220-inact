@@ -3241,6 +3241,7 @@ define Device/tplink_ex220-v2
   DEVICE_VARIANT := v2
   DEVICE_PACKAGES := kmod-mt7915-firmware kmod-mt7915e -uboot-envtools
   TPLINK_BOARD_ID := EX220-V2
+  KERNEL_SIZE := 3456k
   KERNEL_LOADADDR := 0x82000000
   KERNEL := kernel-bin | relocate-kernel $(loadaddr-y) | lzma | \
 	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
