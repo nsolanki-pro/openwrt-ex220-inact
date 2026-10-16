@@ -28,14 +28,24 @@ case "$FIRMWARE" in
 			2>/dev/null
 		;;
 	tplink,ex220-v2)
+		# misc_ro is a jffs2 fs; the radio area lives in file
+		# "0x00180000" with the MT7915 EEPROM at offset 0x90000
 		EEPROM=/lib/firmware/$FIRMWARE
-		mkdir -p /mnt/misc_ro
-		if mount -t jffs2 -o ro /dev/mtdblock2 /mnt/misc_ro 2>/dev/null; then
-		    cp /mnt/misc_ro/0x00180000 "$EEPROM" 2>/dev/null || \
-		        echo "Failed to copy EEPROM file for ex220-v2"
-		    umount /mnt/misc_ro
+		mtd=$(find_mtd_index misc_ro)
+		mnt=$(mktemp -d)
+		[ -n "$mtd" ] || caldata_die "no misc_ro partition"
+		mount -t jffs2 -o ro /dev/mtdblock$mtd $mnt || \
+			caldata_die "failed to mount misc_ro"
+		tail -c +$((0x90000 + 1)) $mnt/0x00180000 | \
+			head -c $((0xe00)) > $EEPROM.tmp
+		umount $mnt
+		rmdir $mnt
+		if [ "$(hexdump -n 2 -e '1/2 "%04x"' $EEPROM.tmp)" = "7915" ]; then
+			mv $EEPROM.tmp $EEPROM
+		else
+			rm -f $EEPROM.tmp
+			caldata_die "no MT7915 EEPROM in misc_ro/0x00180000"
 		fi
-		rm -rf /mnt/misc_ro
 		;;
 	esac
 	;;
