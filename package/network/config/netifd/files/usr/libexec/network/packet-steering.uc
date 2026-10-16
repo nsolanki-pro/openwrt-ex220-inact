@@ -142,6 +142,26 @@ function get_next_cpu(weight, prev_cpu)
 	return cpu;
 }
 
+/*
+ * On SMT systems keep RPS on the sibling thread of the NAPI CPU, so each
+ * device stays on its own core instead of RPS landing on an idle-looking
+ * core that later gets another device's NAPI threads.
+ */
+function get_rps_cpu(weight, napi_cpu)
+{
+	if (disable || napi_cpu == null)
+		return get_next_cpu(weight, napi_cpu);
+
+	for (let cpu in cpus) {
+		if (cpu.id == napi_cpu || cpu.core != cpus[napi_cpu].core)
+			continue;
+		cpu_add_weight(cpu.id, weight);
+		return cpu.id;
+	}
+
+	return get_next_cpu(weight, napi_cpu);
+}
+
 let phys_devs = {};
 let netdev_phys = {};
 let netdevs = map(glob("/sys/class/net/*"), (dev) => basename(dev));
@@ -358,7 +378,7 @@ function assign_dev_cpu(dev) {
 		else if (rps_cpus)
 			cpu = rps_cpus;
 		else if (!hw_spread)
-			cpu = get_next_cpu(rx_weight, dev.napi_cpu);
+			cpu = get_rps_cpu(rx_weight, dev.napi_cpu);
 		for (let netdev in dev.netdev)
 			set_netdev_cpu(netdev, cpu);
 	}
