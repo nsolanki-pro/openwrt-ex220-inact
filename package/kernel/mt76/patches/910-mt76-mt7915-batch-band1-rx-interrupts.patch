@@ -1,0 +1,56 @@
+From: Naresh Solanki <naresh.solanki.2011@gmail.com>
+Subject: [PATCH] wifi: mt76: mt7915: batch band1 rx interrupts in hardware
+
+mt7915_dma_enable() turns all WFDMA delay interrupts off, so every
+band1 rx completion on the second PCIe link raises an interrupt and
+wakes the NAPI thread. On MT7621 (880 MHz MIPS, 100 Hz tick, no
+hrtimers) those wakeups are the main per-packet cost.
+
+Enable the PRI1 delay interrupt of WFDMA0 on PCIe1, which drives the
+band1 rx ring: interrupt after 127 frames or ~1 ms. The field layout
+matches the Ralink/MediaTek PDMA DELAY_INT_CFG used by rt2800 and
+mtk_eth_soc; the ~40 us timer unit was measured.
+
+EX220 v2 (MT7621 + MT7915 DBDC), 5 GHz client uploading ~190 Mbit/s:
+wifi CPU busy 76% -> 45%, band1 rx irq/s 1300 -> 940, no packet loss,
+minimum ping +0.5 ms. Downloads unchanged within noise.
+
+Signed-off-by: Naresh Solanki <naresh.solanki.2011@gmail.com>
+---
+Index: mt76-2026.03.19~39c960c3/mt7915/dma.c
+===================================================================
+--- mt76-2026.03.19~39c960c3.orig/mt7915/dma.c
++++ mt76-2026.03.19~39c960c3/mt7915/dma.c
+@@ -371,6 +371,18 @@ static int mt7915_dma_enable(struct mt79
+ 		}
+ 	}
+ 
++	/* Let the hardware batch band1 rx interrupts on the second PCIe
++	 * link: raise one after 127 frames or ~1 ms (25 units of ~40 us),
++	 * whichever comes first. Measured on MT7621 + MT7915 DBDC at
++	 * ~190 Mbit/s upload: CPU busy 76% -> 45%, no added loss.
++	 */
++	if (is_mt7915(mdev) && dev->hif2 &&
++	    !mtk_wed_device_active(&mdev->mmio.wed))
++		mt76_wr(dev, MT_WFDMA0_PRI_DLY_INT_CFG0 + hif1_ofs,
++			MT_WFDMA0_PRI_DLY_INT_PRI1_EN |
++			FIELD_PREP(MT_WFDMA0_PRI_DLY_INT_PRI1_PINT, 127) |
++			FIELD_PREP(MT_WFDMA0_PRI_DLY_INT_PRI1_PTIME, 25));
++
+ 	/* configure perfetch settings */
+ 	mt7915_dma_prefetch(dev);
+ 
+Index: mt76-2026.03.19~39c960c3/mt7915/regs.h
+===================================================================
+--- mt76-2026.03.19~39c960c3.orig/mt7915/regs.h
++++ mt76-2026.03.19~39c960c3/mt7915/regs.h
+@@ -607,6 +607,9 @@ enum offs_rev {
+ #define MT_WFDMA0_PRI_DLY_INT_CFG0	MT_WFDMA0(0x2f0)
+ #define MT_WFDMA0_PRI_DLY_INT_CFG1	MT_WFDMA0(0x2f4)
+ #define MT_WFDMA0_PRI_DLY_INT_CFG2	MT_WFDMA0(0x2f8)
++#define MT_WFDMA0_PRI_DLY_INT_PRI1_EN	BIT(31)
++#define MT_WFDMA0_PRI_DLY_INT_PRI1_PINT	GENMASK(30, 24)
++#define MT_WFDMA0_PRI_DLY_INT_PRI1_PTIME	GENMASK(23, 16)
+ #define MT_WPDMA_GLO_CFG		MT_WFDMA0(0x208)
+ 
+ /* WFDMA1 */
